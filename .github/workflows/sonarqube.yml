@@ -1,0 +1,47 @@
+name: SonarQube analysis
+# Configure SONAR_PROJECT_KEY and SONAR_ORGANIZATION as Actions variables,
+# and SONAR_TOKEN and NEON_DATABASE_URL as Actions secrets before enabling.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  analysis:
+    if: vars.SONAR_PROJECT_KEY != '' && vars.SONAR_ORGANIZATION != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      ce_task_id: ${{ steps.task.outputs.ceTaskId }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install and test
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm test
+      - uses: SonarSource/sonarqube-scan-action@v6
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+      - name: Read analysis task
+        id: task
+        run: grep '^ceTaskId=' .scannerwork/report-task.txt >> "$GITHUB_OUTPUT"
+  sync:
+    needs: analysis
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      contents: read
+      issues: write
+    uses: TransactionProcessing/org-ci-workflows/.github/workflows/sync-sonar-issues.yml@main
+    with:
+      project_key: ${{ vars.SONAR_PROJECT_KEY }}
+      ce_task_id: ${{ needs.analysis.outputs.ce_task_id }}
+    secrets: inherit
