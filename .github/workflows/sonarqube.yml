@@ -39,6 +39,8 @@ jobs:
           args: >-
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
             -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.sources=src
+            -Dsonar.tests=test
             -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
       - name: Save analysis task ID for issue sync
         if: vars.SONAR_SYNC_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
