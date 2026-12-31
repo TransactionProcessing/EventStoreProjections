@@ -1,48 +1,62 @@
 name: SonarQube analysis
 # Configure SONAR_PROJECT_KEY and SONAR_ORGANIZATION as Actions variables,
-# and SONAR_TOKEN and NEON_DATABASE_URL as Actions secrets before enabling.
-# Set SONAR_SYNC_ENABLED=true only after disabling the Codacy sync.
+# and SONAR_TOKEN and NEON_DATABASE_URL as Actions secrets.
+# Enable SONAR_SYNC_ENABLED after reconciling existing Codacy tickets.
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   analysis:
     if: vars.SONAR_PROJECT_KEY != '' && vars.SONAR_ORGANIZATION != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    outputs:
-      ce_task_id: ${{ steps.task.outputs.ceTaskId }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
-      - name: Install and test
-        run: |
-          if [ -f package-lock.json ]; then npm ci; else npm install; fi
-          npm test
-      - uses: SonarSource/sonarqube-scan-action@v6
+          node-version: '24.x'
+      - name: Install dependencies
+        run: npm ci
+      - name: Run tests with coverage
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: npx --yes c8@10 --reporter=lcov --reporter=text npm test
+      - name: Run tests
+        if: github.event_name == 'workflow_dispatch'
+        run: npm test
+      - name: Analyze
+        uses: SonarSource/sonarqube-scan-action@v6
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
-          args: >
+          args: >-
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
             -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
-      - name: Read analysis task
-        id: task
-        run: grep '^ceTaskId=' .scannerwork/report-task.txt >> "$GITHUB_OUTPUT"
-  sync:
-    needs: analysis
-    if: vars.SONAR_SYNC_ENABLED == 'true' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    permissions:
-      contents: read
-      issues: write
-    uses: TransactionProcessing/org-ci-workflows/.github/workflows/sync-sonar-issues.yml@main
-    with:
-      project_key: ${{ vars.SONAR_PROJECT_KEY }}
-      ce_task_id: ${{ needs.analysis.outputs.ce_task_id }}
-    secrets: inherit
+            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+      - name: Save analysis task ID for issue sync
+        if: vars.SONAR_SYNC_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TASK_FILE: .scannerwork/report-task.txt
+        run: |
+          task_id=$(sed -n 's/^ceTaskId=//p' "$TASK_FILE")
+          if [[ ! "$task_id" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+            echo "Invalid or missing analysis task ID" >&2
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/sonar-task"
+          printf '%s\n' "$task_id" > "$RUNNER_TEMP/sonar-task/ce-task-id.txt"
+      - name: Upload analysis task ID
+        if: vars.SONAR_SYNC_ENABLED == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonar-analysis-task
+          path: ${{ runner.temp }}/sonar-task/ce-task-id.txt
+          retention-days: 3
+          overwrite: true
