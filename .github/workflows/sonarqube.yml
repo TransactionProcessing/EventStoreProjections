@@ -41,6 +41,7 @@ jobs:
             -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
             -Dsonar.sources=src
             -Dsonar.tests=test
+            -Dsonar.exclusions=**/appsettings*.json,**/*.yml
             -Dsonar.test.exclusions=test/**/*
             -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
       - name: Save analysis task ID for issue sync
