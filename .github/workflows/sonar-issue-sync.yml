@@ -1,6 +1,17 @@
 name: Sync SonarQube issues
 # Enable SONAR_SYNC_ENABLED after reconciling existing Codacy tickets.
 on:
+  workflow_dispatch:
+    inputs:
+      ce_task_id:
+        description: ceTaskId from the default-branch Sonar analysis
+        required: true
+        type: string
+      dry_run:
+        description: Preview changes without updating GitHub issues
+        required: true
+        type: boolean
+        default: true
   workflow_run:
     workflows: [SonarQube analysis]
     types: [completed]
@@ -12,17 +23,20 @@ permissions:
 jobs:
   task:
     if: >-
-      vars.SONAR_SYNC_ENABLED == 'true' &&
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
+      (vars.SONAR_SYNC_ENABLED == 'true' &&
       vars.SONAR_PROJECT_KEY != '' && vars.SONAR_ORGANIZATION != '' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == github.event.repository.default_branch &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
     outputs:
       ce_task_id: ${{ steps.read.outputs.ce_task_id }}
     steps:
       - name: Download analysis task ID
+        if: github.event_name == 'workflow_run'
         uses: actions/download-artifact@v4
         with:
           name: sonar-analysis-task
@@ -31,8 +45,20 @@ jobs:
           github-token: ${{ github.token }}
       - name: Validate analysis task ID
         id: read
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TASK_ID: ${{ inputs.ce_task_id }}
+          PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
         run: |
-          task_id=$(cat "$RUNNER_TEMP/sonar-task/ce-task-id.txt")
+          if [[ -z "$PROJECT_KEY" ]]; then
+            echo "SONAR_PROJECT_KEY repository variable is required" >&2
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            task_id="$INPUT_TASK_ID"
+          else
+            task_id=$(cat "$RUNNER_TEMP/sonar-task/ce-task-id.txt")
+          fi
           if [[ ! "$task_id" =~ ^[a-zA-Z0-9_-]+$ ]]; then
             echo "Invalid or missing analysis task ID" >&2
             exit 1
@@ -48,4 +74,5 @@ jobs:
     with:
       project_key: ${{ vars.SONAR_PROJECT_KEY }}
       ce_task_id: ${{ needs.task.outputs.ce_task_id }}
+      dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
     secrets: inherit
