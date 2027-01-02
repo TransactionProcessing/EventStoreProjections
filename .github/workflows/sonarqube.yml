@@ -24,3 +24,18 @@ jobs:
       node_tests: test
       sync_issues: true
     secrets: inherit
+
+  analysis:
+    name: analysis
+    needs: sonar
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Sonar workflow result
+        env:
+          SONAR_RESULT: ${{ needs.sonar.result }}
+        run: |
+          if [[ "$SONAR_RESULT" != "success" ]]; then
+            echo "Sonar workflow result: $SONAR_RESULT" >&2
+            exit 1
+          fi
