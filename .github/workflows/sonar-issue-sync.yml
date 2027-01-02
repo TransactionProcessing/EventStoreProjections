@@ -1,0 +1,46 @@
+name: Sync SonarQube issues
+
+on:
+  workflow_dispatch:
+    inputs:
+      ce_task_id:
+        description: ceTaskId from the default-branch Sonar analysis
+        required: true
+        type: string
+      dry_run:
+        description: Preview changes without updating GitHub issues
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  validate:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate configuration and task ID
+        env:
+          TASK_ID: ${{ inputs.ce_task_id }}
+          PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          if [[ -z "$PROJECT_KEY" ]]; then
+            echo "SONAR_PROJECT_KEY repository variable is required" >&2
+            exit 1
+          fi
+          if [[ ! "$TASK_ID" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+            echo "Invalid analysis task ID" >&2
+            exit 1
+          fi
+
+  sync:
+    needs: validate
+    uses: TransactionProcessing/org-ci-workflows/.github/workflows/sync-sonar-issues.yml@4a01b6c0ab2c640821d60c9b93c4aa1bfe7ba10d
+    with:
+      project_key: ${{ vars.SONAR_PROJECT_KEY }}
+      ce_task_id: ${{ inputs.ce_task_id }}
+      dry_run: ${{ inputs.dry_run }}
+    secrets: inherit
